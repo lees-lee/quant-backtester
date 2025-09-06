@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quant Investment Backtester</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        #tabs { margin-top: 20px; }
+        .tab-links { list-style: none; padding: 0; display: flex; }
+        .tab-links li { margin-right: 10px; cursor: pointer; padding: 5px 10px; border: 1px solid #ccc; }
+        .tab-links li.active { background: #eee; }
+        .tab-content { display: none; padding: 10px; border: 1px solid #ccc; }
+        .tab-content.active { display: block; }
+        #advice { margin-top: 20px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>미국 주식 퀀트 투자 백테스터</h1>
+    <label for="ticker">미국 주식 티커 입력 (e.g., AAPL, TSLA):</label>
+    <input type="text" id="ticker" placeholder="Enter Ticker" onkeypress="if(event.keyCode === 13) runBacktest()">
+    <button onclick="runBacktest()">백테스트 실행</button>
+
+    <div id="tabs">
+        <ul class="tab-links">
+            <li data-tab="1m" class="active">1개월</li>
+            <li data-tab="3m">3개월</li>
+            <li data-tab="6m">6개월</li>
+            <li data-tab="1y">1년</li>
+            <li data-tab="2y">2년</li>
+            <li data-tab="3y">3년</li>
+        </ul>
+        <div id="tab-1m" class="tab-content active"></div>
+        <div id="tab-3m" class="tab-content"></div>
+        <div id="tab-6m" class="tab-content"></div>
+        <div id="tab-1y" class="tab-content"></div>
+        <div id="tab-2y" class="tab-content"></div>
+        <div id="tab-3y" class="tab-content"></div>
+    </div>
+
+    <div id="advice"></div>
+
+    <script>
+        // Alpha Vantage API 키 (발급받은 키로 교체하세요)
+        const apiKey = 'AZI88G979QRNC1AD' ;
+
+        // Tab switching functionality
+        document.querySelectorAll('.tab-links li').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('.tab-links li').forEach(t => t.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                tab.classList.add('active');
+                document.getElementById(`tab-${tab.dataset.tab}`).classList.add('active');
+            });
+        });
+
+        async function runBacktest() {
+            const ticker = document.getElementById('ticker').value.toUpperCase();
+            if (!ticker) {
+                alert('티커를 입력하세요.');
+                return;
+            }
+
+            try {
+                // Alpha Vantage API 호출
+                const apiUrl = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${ticker}&outputsize=full&apikey=${apiKey}`;
+                const response = await fetch(apiUrl);
+
+                if (!response.ok) {
+                    throw new Error(`HTTP 오류: ${response.status} ${response.statusText}`);
+                }
+
+                const data = await response.json();
+
+                // API 오류 처리
+                if (data['Error Message']) {
+                    throw new Error(`API 오류: ${data['Error Message']} (티커가 올바른지 또는 API 키를 확인하세요)`);
+                }
+
+                if (!data['Time Series (Daily)']) {
+                    throw new Error('데이터를 가져올 수 없습니다. 티커가 올바른지 확인하세요 (예: TSLA).');
+                }
+
+                // 데이터 추출
+                const timeSeries = data['Time Series (Daily)'];
+                const dates = Object.keys(timeSeries).sort(); // 날짜 오름차순 정렬
+                const closes = dates.map(date => parseFloat(timeSeries[date]['4. close']));
+                const timestamps = dates.map(date => Math.floor(new Date(date).getTime() / 1000));
+                const now = Math.floor(Date.now() / 1000);
+
+                const periods = {
+                    '1m': 30,
+                    '3m': 90,
+                    '6m': 180,
+                    '1y': 365,
+                    '2y': 730,
+                    '3y': 1095
+                };
+
+                const returns = {};
+                let totalReturnScore = 0;
+                let periodCount = 0;
+
+                for (const [key, days] of Object.entries(periods)) {
+                    const startTime = now - (days * 24 * 60 * 60);
+                    let startIndex = timestamps.findIndex(ts => ts >= startTime);
+                    if (startIndex === -1) startIndex = 0;
+
+                    if (!closes[startIndex] || !closes[closes.length - 1]) {
+                        document.getElementById(`tab-${key}`).innerHTML = `<p>${key} 기간: 데이터 부족</p>`;
+                        continue;
+                    }
+
+                    const firstClose = closes[startIndex];
+                    const lastClose = closes[closes.length - 1];
+                    const periodReturn = ((lastClose - firstClose) / firstClose) * 100;
+                    returns[key] = periodReturn.toFixed(2);
+
+                    document.getElementById(`tab-${key}`).innerHTML = `
+                        <p>${key} 기간 수익률: ${returns[key]}%</p>
+                        <p>시작 가격: $${firstClose.toFixed(2)}</p>
+                        <p>종료 가격: $${lastClose.toFixed(2)}</p>
+                    `;
+
+                    totalReturnScore += periodReturn;
+                    periodCount++;
+                }
+
+                if (periodCount === 0) {
+                    throw new Error('모든 기간에 데이터가 부족합니다.');
+                }
+
+                const avgReturn = totalReturnScore / periodCount;
+                let adviceLevel;
+                if (avgReturn > 20) {
+                    adviceLevel = '초긍정 (강력 추천: 높은 성장 잠재력)';
+                } else if (avgReturn > 10) {
+                    adviceLevel = '긍정 (추천: 안정적 성장)';
+                } else if (avgReturn > 0) {
+                    adviceLevel = '중립 (관찰 필요: 보통 수준)';
+                } else if (avgReturn > -10) {
+                    adviceLevel = '부정 (신중: 하락 추세)';
+                } else {
+                    adviceLevel = '만류 (피하세요: 큰 위험)';
+                }
+
+                document.getElementById('advice').innerHTML = `추후 투자 조언: ${adviceLevel} (평균 수익률: ${avgReturn.toFixed(2)}%)`;
+
+            } catch (error) {
+                alert(`오류: ${error.message}. 티커가 올바른지 (예: TSLA), API 키, 또는 네트워크 상태를 확인하세요.`);
+                console.error('Error details:', error);
+            }
+        }
+    </script>
+</body>
+</html>
